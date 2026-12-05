@@ -143,7 +143,7 @@ reconcile:
   security:
     # Empty: tokens are verified with the local dev public key above (demo personas, tests).
     # Set to a real IdP issuer to switch to JWKS + issuer + audience validation, e.g. Keycloak:
-    #   OIDC_ISSUER_URI=http://localhost:8180/realms/reconcile   (compose profile "keycloak")
+    #   OIDC_ISSUER_URI=http://localhost:8190/realms/platform   (platform compose Keycloak; behind the ALB: https://auth.attestlab.pro/realms/platform)
     issuer-uri: ${OIDC_ISSUER_URI:}
     audience: ${OIDC_AUDIENCE:reconcile-api}
   ingestion:
@@ -215,7 +215,7 @@ reconcile:
     capacity: ${MCP_RATE_CAPACITY:30}             # per tenant burst of tool calls
     refill-per-minute: ${MCP_RATE_PER_MINUTE:30}
     max-result-chars: 4000
-    allowed-origins: []             # browser Origins allowed on /mcp; empty = refuse any request with an Origin
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}   # comma-separated exact browser Origins allowed on /mcp (no '*'); empty = refuse any request with an Origin
   idempotency:                      # D1.1.4: optional Idempotency-Key header on POSTs that create things
     enabled: ${IDEMPOTENCY_ENABLED:true}
     ttl: 24h                        # key remembered for 24h; purged afterwards
@@ -350,6 +350,8 @@ management:
 
 server:
   port: 8080
+  # Behind the AWS ALB (TLS terminated there) the app must trust X-Forwarded-Proto/Host; harmless locally.
+  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:framework}
   error:
     include-message: never       # never leak exception messages through Boot's default /error body
 

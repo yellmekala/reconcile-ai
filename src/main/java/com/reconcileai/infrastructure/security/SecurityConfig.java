@@ -6,6 +6,7 @@ package com.reconcileai.infrastructure.security;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtDecoders;
 import org.springframework.security.oauth2.jwt.SupplierJwtDecoder;
@@ -92,6 +93,10 @@ public class SecurityConfig {
                 // Demo persona login for the local UI. The controller exists ONLY under the demo-login profile;
                 // without it these paths simply do not exist.
                 .requestMatchers("/dev/personas", "/dev/token").permitAll()
+                // Web console packaged into the image (classpath:/static): shell, hashed assets and the client-side
+                // routes that forward to index.html. Static files only; every API path below still needs a JWT.
+                .requestMatchers(HttpMethod.GET, "/", "/index.html", "/*.js", "/*.css", "/*.ico", "/*.txt",
+                    "/login", "/auth/callback", "/breaks", "/breaks/*", "/approvals", "/audit").permitAll()
                 // Public sign-in metadata for the UI (IdP issuer + public client id; no secrets).
                 .requestMatchers("/api/v1/auth/config").permitAll()
                 // SSE: SseEmitter completes via an ASYNC re-dispatch of a request that was ALREADY
@@ -152,7 +157,7 @@ public class SecurityConfig {
 
     /**
      * Real identity provider mode ({@code reconcile.security.issuer-uri}, e.g. Keycloak
-     * {@code http://localhost:8180/realms/reconcile} or Entra {@code https://login.microsoftonline.com/<tid>/v2.0}).
+     * {@code http://localhost:8190/realms/platform} or Entra {@code https://login.microsoftonline.com/<tid>/v2.0}).
      *
      * <ul>
      *   <li>Signing keys come from the IdP's JWKS (discovered from the issuer) and rotate without a redeploy.</li>

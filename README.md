@@ -6,7 +6,7 @@
 ![Spring MVC](https://img.shields.io/badge/Spring%20MVC-Spring%20Boot-6DB33F?logo=spring&logoColor=white)
 ![Spring Security OAuth2](https://img.shields.io/badge/Spring%20Security-OAuth2-6DB33F?logo=springsecurity&logoColor=white)
 ![Spring Data JPA](https://img.shields.io/badge/Spring%20Data-JPA-6DB33F?logo=spring&logoColor=white)
-![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
 ![Apache Tika](https://img.shields.io/badge/Apache-Tika-D22128?logo=apache&logoColor=white)
 ![Flyway](https://img.shields.io/badge/Flyway-Migrations-CC0200?logo=flyway&logoColor=white)
 ![Maven](https://img.shields.io/badge/Maven-Build-C71A36?logo=apachemaven&logoColor=white)
@@ -140,7 +140,7 @@ Endpoints are under `/api/v1`. Swagger UI is optional and off by default: set `S
 | Language | Java 21 (records, pattern matching, text blocks; virtual threads for request handling, see `docs/adr/ADR-virtual-threads.md`) |
 | Framework | Spring Boot 3.5.16, Spring MVC + `SseEmitter` (no WebFlux) |
 | Security | Spring Security OAuth2 Resource Server, Nimbus JOSE (RS256) |
-| Persistence | Spring Data JPA / Hibernate, PostgreSQL 16 with pgvector |
+| Persistence | Spring Data JPA / Hibernate, PostgreSQL 17 with pgvector |
 | Migrations | Flyway |
 | AI | Spring AI 1.1.8 (OpenAI embeddings; mock-llm default chat model; Ollama profile) |
 | Parsing | Apache Tika |
@@ -282,6 +282,27 @@ mvn verify "-Dfailsafe.excludedGroups=openai,ollama" "-Dit.test=BedrockEvalIT"  
 Prices for the cost metric are per profile (`application-bedrock.yml`, Nova Lite list price); override with
 `LLM_PROMPT_USD_PER_MILLION` and `LLM_COMPLETION_USD_PER_MILLION`. Agent mode runs on OpenAI only for now.
 
+### Web console in the image (same origin)
+
+The container image serves the Angular console itself. The `Dockerfile` has a node stage that runs `npm ci` and
+`ng build --configuration production` in `ui/`, then copies the output into the jar's `classpath:/static` before
+`mvn package`. The UI and the API therefore share one origin (for example `https://reconcile.attestlab.pro`): the UI
+calls relative `/api/...` paths and no CORS is needed. Local `mvn` builds never need node; the static files exist only
+in the image. Spring forwards the UI's own routes (`/login`, `/auth/callback`, `/breaks`, `/breaks/{id}`, `/approvals`,
+`/audit`) to `index.html` so a browser refresh works; `/api`, `/actuator`, `/mcp` and `/v3/api-docs` are untouched and
+keep their existing auth. When you add a UI route, add it to `SpaFallbackController` and the matcher in `SecurityConfig`.
+
+Sign-in is configured at runtime by the API, not at UI build time: `GET /api/v1/auth/config` returns the issuer and
+public client id, and the UI runs Authorization Code + PKCE with redirect URI `<origin>/auth/callback`. Set
+`OIDC_ISSUER_URI` (empty means demo mode) and `RECONCILE_SECURITY_UI_CLIENT_ID` (default `reconcile-ui`). Live values:
+issuer `https://auth.attestlab.pro/realms/platform`, client `reconcile-ui` (public, PKCE S256), redirect URI
+`https://reconcile.attestlab.pro/auth/callback` (or `https://reconcile.attestlab.pro/*`), web origin
+`https://reconcile.attestlab.pro`.
+
+```powershell
+docker build -t reconcile-ai:local .
+```
+
 ### EKA knowledge (platform Q1, off by default)
 
 With `KNOWLEDGE_ENABLED=true`, the single-call investigation makes one `POST /api/v1/search` to the EKA edge for the
@@ -328,7 +349,7 @@ Isolation against the real EKA is the opt-in `RealEkaIsolationIT` (tag `eka`); i
 ### Deploy to AWS (Terraform)
 
 `infra/` holds Terraform modules (network, database, storage, secrets, app, ci, budget) and a `demo` environment: ECS Fargate
-behind a load balancer that accepts only your IP, RDS Postgres 16 with pgvector, an S3 Object Lock bucket for audit anchors,
+behind a load balancer that accepts only your IP, RDS Postgres 17 with pgvector, an S3 Object Lock bucket for audit anchors,
 Secrets Manager, a GitHub OIDC deploy role that can only roll out an image, and a budget alarm. It is built for
 deploy, record, destroy (about 0.20 USD per hour). It is validated by `terraform fmt`, `validate`, 38 mock-provider tests,
 tflint and checkov in CI, with no AWS account. **It has not been applied to a real account yet.** Runbook, costs and limits:
@@ -360,7 +381,7 @@ text is a fixed template, so the digest never mis-states a number. Re-runs overw
 `DIGEST_ENABLED=false`. Test: `DailyDigestIT`.
 
 **Real identity provider (Keycloak).** `docker compose -f docker/docker-compose.yml --profile keycloak up -d`, then
-run the API with `OIDC_ISSUER_URI=http://localhost:8180/realms/reconcile`. The API then validates tokens against the
+run the API with `OIDC_ISSUER_URI=http://localhost:8180/realms/reconcile` (this repo's own compose realm; with the platform stack use `http://localhost:8190/realms/platform`, and `https://auth.attestlab.pro/realms/platform` behind the ALB). The API then validates tokens against the
 realm's JWKS (key rotation without redeploy), requires `iss` = that issuer, `aud` ∋ `reconcile-api` and a `tenant_id`
 claim; demo-key tokens are refused. The realm (`docker/keycloak/reconcile-realm.json`) maps a admin-editable
 `tenant_id` user attribute and realm roles into the access token, so nothing downstream changes. The UI signs in with
