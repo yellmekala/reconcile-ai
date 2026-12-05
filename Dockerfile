@@ -1,10 +1,21 @@
-# Multi-stage build: compile with Maven on JDK 21, run on a slim JRE as a non-root user.
+# Multi-stage build: build the UI with node, compile with Maven on JDK 21, run on a slim JRE as a non-root user.
 # Build:  docker build -t reconcile-ai:local .
+# Stage 1: build the Angular console (production configuration). Nothing here reaches the final image except the
+# static output, which stage 2 places on the classpath so Spring Boot serves the UI same-origin with the API.
+FROM node:22-slim AS ui
+WORKDIR /ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY ui/ ./
+RUN npx ng build --configuration production
+
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml .
 RUN mvn -B -q dependency:go-offline
 COPY src ./src
+# Local `mvn` never needs node: the UI is only added to the jar here, under classpath:/static.
+COPY --from=ui /ui/dist/ui/browser ./src/main/resources/static
 RUN mvn -B -q -DskipTests -DskipITs package && mv target/reconcile-ai-*-SNAPSHOT.jar /app.jar
 
 FROM eclipse-temurin:21-jre

@@ -1,7 +1,7 @@
 variable "region" {
-  description = "AWS region for the stack."
+  description = "AWS region for the stack. The Free Plan account is limited to ap-southeast-2 (Sydney)."
   type        = string
-  default     = "ap-south-1"
+  default     = "ap-southeast-2"
 }
 
 variable "name_prefix" {
@@ -45,13 +45,31 @@ variable "chat_profile" {
 variable "bedrock_model_id" {
   description = "Bedrock foundation model id, used when chat_profile is bedrock. The model must be enabled in the Bedrock console."
   type        = string
-  default     = "amazon.nova-lite-v1:0"
+  default     = "apac.amazon.nova-lite-v1:0" # cross-region inference profile; use amazon.nova-lite-v1:0 for a single region
 }
 
 variable "bedrock_region" {
-  description = "Region where the Bedrock model is enabled (model choice differs per region; us-east-1 has the widest)."
+  description = "Region where the Bedrock model is enabled and called. Same as region on the Free Plan (Sydney only)."
   type        = string
-  default     = "us-east-1"
+  default     = "ap-southeast-2"
+}
+
+variable "bedrock_foundation_regions" {
+  description = "Regions whose foundation-model ARN the task may use when the model id is a cross-region inference profile. Default is the APAC profile set."
+  type        = list(string)
+  default     = ["ap-northeast-1", "ap-northeast-2", "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2"]
+}
+
+variable "enable_nat" {
+  description = "Create a NAT gateway and run tasks in private subnets. Default false because the Free Plan blocks NAT gateways: tasks then run in the public subnets with a public address (inbound closed except from the load balancer)."
+  type        = bool
+  default     = false
+}
+
+variable "cpu_architecture" {
+  description = "ARM64 (cheaper Fargate) or X86_64. The image pushed to ECR must be built for the same architecture."
+  type        = string
+  default     = "ARM64"
 }
 
 variable "image_tag" {

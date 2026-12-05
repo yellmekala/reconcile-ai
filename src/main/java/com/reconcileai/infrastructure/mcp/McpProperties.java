@@ -15,7 +15,8 @@ import java.util.List;
  * @param refillPerMinute tool calls per minute per tenant; default 30
  * @param maxResultChars  characters returned by one tool call; default 4000
  * @param allowedOrigins  browser origins allowed to call /mcp; empty (default) refuses any request that carries an
- *                        Origin header. Mitigates CVE-2026-35568 (no Origin check in mcp-core 0.18.3)
+ *                        Origin header. Comma-separated in {@code MCP_ALLOWED_ORIGINS}; exact origins only, no
+ *                        wildcard. Mitigates CVE-2026-35568 (no Origin check in mcp-core 0.18.3)
  */
 @ConfigurationProperties("reconcile.mcp")
 public record McpProperties(Integer capacity, Integer refillPerMinute, Integer maxResultChars, List<String> allowedOrigins) {
@@ -24,6 +25,10 @@ public record McpProperties(Integer capacity, Integer refillPerMinute, Integer m
         capacity = capacity == null ? 30 : capacity;
         refillPerMinute = refillPerMinute == null ? 30 : refillPerMinute;
         maxResultChars = maxResultChars == null ? 4000 : maxResultChars;
-        allowedOrigins = allowedOrigins == null ? List.of() : List.copyOf(allowedOrigins);
+        allowedOrigins = allowedOrigins == null ? List.of()
+                : allowedOrigins.stream().filter(o -> o != null && !o.isBlank()).map(String::trim).distinct().toList();
+        if (allowedOrigins.contains("*")) {
+            throw new IllegalArgumentException("reconcile.mcp.allowed-origins must list exact origins; '*' is not allowed");
+        }
     }
 }

@@ -30,13 +30,16 @@ locals {
 }
 
 module "network" {
-  source = "../../modules/network"
-  name   = local.name
+  source     = "../../modules/network"
+  name       = local.name
+  enable_nat = var.enable_nat
 }
 
 module "secrets" {
   source = "../../modules/secrets"
   name   = local.name
+
+  recovery_window_days = 0
 }
 
 module "database" {
@@ -46,6 +49,8 @@ module "database" {
   subnet_ids            = module.network.private_subnet_ids
   app_security_group_id = module.network.app_security_group_id
   owner_password        = module.secrets.db_owner_password
+  skip_final_snapshot   = true
+  deletion_protection   = false
 }
 
 module "storage" {
@@ -56,21 +61,29 @@ module "storage" {
 }
 
 module "app" {
-  source                = "../../modules/app"
-  name                  = local.name
-  vpc_id                = module.network.vpc_id
-  public_subnet_ids     = module.network.public_subnet_ids
-  private_subnet_ids    = module.network.private_subnet_ids
-  app_security_group_id = module.network.app_security_group_id
-  allowed_cidrs         = var.allowed_cidrs
-  certificate_arn       = var.certificate_arn
-  image_tag             = var.image_tag
-  db_secret_arn         = module.secrets.db_secret_arn
-  anchor_secret_arn     = module.secrets.anchor_secret_arn
-  openai_secret_arn     = module.secrets.openai_secret_arn
-  anchor_bucket_arn     = module.storage.bucket_arn
-  anchor_kms_key_arn    = module.storage.kms_key_arn
-  bedrock_model_ids     = var.chat_profile == "bedrock" ? [var.bedrock_model_id] : []
+  source                     = "../../modules/app"
+  name                       = local.name
+  vpc_id                     = module.network.vpc_id
+  public_subnet_ids          = module.network.public_subnet_ids
+  private_subnet_ids         = module.network.task_subnet_ids # public subnets when there is no NAT
+  assign_public_ip           = module.network.task_assign_public_ip
+  cpu_architecture           = var.cpu_architecture
+  app_security_group_id      = module.network.app_security_group_id
+  allowed_cidrs              = var.allowed_cidrs
+  certificate_arn            = var.certificate_arn
+  image_tag                  = var.image_tag
+  db_secret_arn              = module.secrets.db_secret_arn
+  anchor_secret_arn          = module.secrets.anchor_secret_arn
+  openai_secret_arn          = module.secrets.openai_secret_arn
+  anchor_bucket_arn          = module.storage.bucket_arn
+  anchor_kms_key_arn         = module.storage.kms_key_arn
+  bedrock_model_ids          = var.chat_profile == "bedrock" ? [var.bedrock_model_id] : []
+  bedrock_foundation_regions = var.bedrock_foundation_regions
+
+  # Demo destroy-safety and cost: one task (SSE fan-out is in-memory, no Redis), 1-day logs, repository removable.
+  desired_count           = 1
+  log_retention_days      = 1
+  force_delete_repository = true
 
   environment = merge({
     SPRING_PROFILES_ACTIVE                    = var.chat_profile

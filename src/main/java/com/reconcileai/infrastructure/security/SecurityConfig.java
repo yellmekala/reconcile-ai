@@ -6,6 +6,7 @@ package com.reconcileai.infrastructure.security;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtDecoders;
 import org.springframework.security.oauth2.jwt.SupplierJwtDecoder;
@@ -92,6 +93,10 @@ public class SecurityConfig {
                 // Demo persona login for the local UI. The controller exists ONLY under the demo-login profile;
                 // without it these paths simply do not exist.
                 .requestMatchers("/dev/personas", "/dev/token").permitAll()
+                // Web console packaged into the image (classpath:/static): shell, hashed assets and the client-side
+                // routes that forward to index.html. Static files only; every API path below still needs a JWT.
+                .requestMatchers(HttpMethod.GET, "/", "/index.html", "/*.js", "/*.css", "/*.ico", "/*.txt",
+                    "/login", "/auth/callback", "/breaks", "/breaks/*", "/approvals", "/audit").permitAll()
                 // Public sign-in metadata for the UI (IdP issuer + public client id; no secrets).
                 .requestMatchers("/api/v1/auth/config").permitAll()
                 // SSE: SseEmitter completes via an ASYNC re-dispatch of a request that was ALREADY
@@ -124,7 +129,8 @@ public class SecurityConfig {
     public JwtDecoder jwtDecoder(
             @Value("${spring.security.oauth2.resourceserver.jwt.public-key-location}") Resource publicKeyPem,
             @Value("${reconcile.security.issuer-uri:}") String issuerUri,
-            @Value("${reconcile.security.audience:}") String audience)
+            @Value("${reconcile.security.audience:}") String audience,
+            @Value("${reconcile.security.jwk-set-uri:}") String jwkSetUri)
             throws IOException {
 
         OAuth2TokenValidator<Jwt> tenantRequired = new DelegatingOAuth2TokenValidator<>(
@@ -132,7 +138,7 @@ public class SecurityConfig {
             notARunToken());
 
         if (!issuerUri.isBlank()) {
-            return identityProviderDecoder(issuerUri, audience, tenantRequired);
+            return identityProviderDecoder(issuerUri, jwkSetUri, audience, tenantRequired);
         }
 
         RSAPublicKey publicKey;
@@ -152,7 +158,7 @@ public class SecurityConfig {
 
     /**
      * Real identity provider mode ({@code reconcile.security.issuer-uri}, e.g. Keycloak
-     * {@code http://localhost:8180/realms/reconcile} or Entra {@code https://login.microsoftonline.com/<tid>/v2.0}).
+     * {@code http://localhost:8190/realms/platform} or Entra {@code https://login.microsoftonline.com/<tid>/v2.0}).
      *
      * <ul>
      *   <li>Signing keys come from the IdP's JWKS (discovered from the issuer) and rotate without a redeploy.</li>
@@ -163,11 +169,18 @@ public class SecurityConfig {
      *   <li>{@link SupplierJwtDecoder}: discovery happens on the first token, not at startup, so the API still boots
      *       (and serves health) while the IdP is briefly unavailable.</li>
      * </ul>
+     *
+     * <p>Optional {@code reconcile.security.jwk-set-uri} (e.g. an internal Keycloak JWKS URL): keys are fetched from
+     * it directly with no discovery, so the task need not reach the public issuer URL (no ALB hairpin). The
+     * {@code iss} claim is still compared as a string to {@code issuer-uri}; all validators are identical. Blank
+     * keeps discovery from the issuer.
      */
-    private static JwtDecoder identityProviderDecoder(String issuerUri, String audience,
-                                                      OAuth2TokenValidator<Jwt> tenantRequired) {
+    static JwtDecoder identityProviderDecoder(String issuerUri, String jwkSetUri, String audience,
+                                              OAuth2TokenValidator<Jwt> tenantRequired) {
         return new SupplierJwtDecoder(() -> {
-            NimbusJwtDecoder decoder = JwtDecoders.fromIssuerLocation(issuerUri);
+            NimbusJwtDecoder decoder = jwkSetUri == null || jwkSetUri.isBlank()
+                ? JwtDecoders.fromIssuerLocation(issuerUri)
+                : NimbusJwtDecoder.withJwkSetUri(jwkSetUri).jwsAlgorithm(SignatureAlgorithm.RS256).build();
             List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
             validators.add(JwtValidators.createDefaultWithIssuer(issuerUri));
             validators.add(tenantRequired);

@@ -72,7 +72,8 @@ class RunTokenIT extends AbstractReroIT {
             .containsExactly("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         List<String> audit = jdbc.queryForList("SELECT details FROM audit_event WHERE tenant_id = ? "
             + "AND event_type = 'RERO_TOOL_CALL' AND details LIKE ?", String.class, TENANT_A, "%" + job + "%");
-        assertThat(audit).hasSize(4).noneMatch(d -> d.contains("fee"));
+        // Query text is "fees"; plain "fee" can occur inside a random UUID (hex), so it is not a valid leak marker.
+        assertThat(audit).hasSize(4).noneMatch(d -> d.contains("fees"));
     }
 
     @Test

@@ -19,3 +19,9 @@ variable "az_count" {
     error_message = "az_count must be 2 or 3: the load balancer needs at least two zones."
   }
 }
+
+variable "enable_nat" {
+  description = "Create one NAT gateway for outbound traffic from private subnets. Default false: the AWS Free Plan blocks NAT gateways, and app tasks then run in the public subnets with a public address (inbound still closed except from the load balancer)."
+  type        = bool
+  default     = false
+}

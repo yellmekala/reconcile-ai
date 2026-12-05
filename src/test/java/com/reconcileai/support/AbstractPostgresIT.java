@@ -39,7 +39,7 @@ import org.testcontainers.utility.DockerImageName;
 public abstract class AbstractPostgresIT {
 
     protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
-        DockerImageName.parse("pgvector/pgvector:pg16").asCompatibleSubstituteFor("postgres"))
+        DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"))
         .withDatabaseName("reconcile")
         .withUsername("reconcile")
         .withPassword("reconcile")

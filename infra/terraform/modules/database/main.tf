@@ -1,4 +1,4 @@
-# RDS PostgreSQL 16 for the app. pgvector ships with RDS Postgres 16; Flyway's first migration runs CREATE EXTENSION
+# RDS PostgreSQL 17 for the app. pgvector ships with RDS Postgres 17; Flyway's first migration runs CREATE EXTENSION
 # vector as the owner user (a member of rds_superuser), and later migrations create the restricted application login.
 # The database is private: no public address, reachable only from the app security group.
 
@@ -27,8 +27,8 @@ resource "aws_vpc_security_group_ingress_rule" "from_app" {
 
 # Refuse unencrypted connections; the app uses sslmode=require.
 resource "aws_db_parameter_group" "this" {
-  name_prefix = "${var.name}-pg16-"
-  family      = "postgres16"
+  name_prefix = "${var.name}-pg17-"
+  family      = "postgres17"
   parameter {
     name  = "rds.force_ssl"
     value = "1"
@@ -45,7 +45,7 @@ resource "aws_db_instance" "this" {
   #checkov:skip=CKV_AWS_157: Demo: single zone halves the cost. Variable multi_az turns it on for real use.
   identifier     = "${var.name}-db"
   engine         = "postgres"
-  engine_version = "16"
+  engine_version = "17"
   instance_class = var.instance_class
 
   db_name  = "reconcile"
