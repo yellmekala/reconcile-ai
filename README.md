@@ -263,7 +263,7 @@ AWS chain (SSO profile, environment variables or an ECS task role); no key is ev
 enabled in the Bedrock console first.
 
 ```powershell
-$env:AWS_REGION = "us-east-1"; $env:BEDROCK_CHAT_MODEL = "amazon.nova-lite-v1:0"
+$env:AWS_REGION = "ap-southeast-2"; $env:BEDROCK_CHAT_MODEL = "apac.amazon.nova-lite-v1:0"
 mvn spring-boot:run "-Dspring-boot.run.profiles=bedrock"
 ```
 
@@ -386,7 +386,7 @@ realm's JWKS (key rotation without redeploy), requires `iss` = that issuer, `aud
 claim; demo-key tokens are refused. The realm (`docker/keycloak/reconcile-realm.json`) maps a admin-editable
 `tenant_id` user attribute and realm roles into the access token, so nothing downstream changes. The UI signs in with
 Authorization Code + PKCE (see `ui/README.md`). Entra ID works the same way: set its v2.0 issuer and map `tenant_id`
-and `roles` as optional/app-role claims. Test: `KeycloakIT` (real Keycloak container).
+and `roles` as optional/app-role claims. Optional `OIDC_JWK_SET_URI` (for example the internal `http://keycloak.platform.internal:8080/realms/platform/protocol/openid-connect/certs`) makes the API fetch keys from that URL with no discovery, so a task does not need to reach the public issuer URL; `iss` is still checked as a string against `OIDC_ISSUER_URI`. Test: `KeycloakIT` (real Keycloak container), `JwkSetUriDecoderTest` (local JWKS server).
 
 **Audit anchoring (S3 Object Lock).** The hash chain catches an edited row, but someone with database-owner rights
 could disable the trigger and rewrite the chain consistently. Every 15 minutes (`reconcile.audit.anchor.cron`, one

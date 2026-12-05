@@ -1,10 +1,17 @@
-# VPC with public subnets (load balancer, NAT) and private subnets (app tasks, database) across two availability zones.
+# VPC with public subnets (load balancer) and private subnets (database, and app tasks when a NAT is used) across two
+# availability zones.
 #
-# One NAT gateway, not one per zone: the app must reach OpenAI for embeddings, and a NAT per zone would double a fixed
-# monthly cost for a demo. The trade-off is that losing that one zone loses outbound traffic; production would use one
-# NAT per zone. The S3 gateway endpoint is free and keeps audit-anchor traffic off the NAT.
-
+# enable_nat = false (default): no NAT gateway. The AWS Free Plan blocks NAT gateways, and a NAT is a fixed hourly cost
+# anyway. App tasks then run in the PUBLIC subnets with a public address so they can reach OpenAI, Bedrock, ECR and
+# Secrets Manager. They stay closed: the security group allows inbound only from the load balancer. The private subnets
+# keep only the database, with no route to the internet at all.
+#
+# enable_nat = true: one NAT gateway (not one per zone: a NAT per zone would double a fixed monthly cost for a demo; the
+# trade-off is that losing that zone loses outbound traffic). App tasks go in the private subnets. Use this on a paid account.
+#
+# The S3 gateway endpoint is free in both modes and keeps audit-anchor traffic off the internet path.
 data "aws_availability_zones" "available" {
+  #checkov:skip=CKV_AWS_394: The zone list is sliced to az_count names on purpose; the demo only needs any two available zones.
   state = "available"
 }
 
@@ -48,12 +55,14 @@ resource "aws_subnet" "private" {
 }
 
 resource "aws_eip" "nat" {
+  count  = var.enable_nat ? 1 : 0
   domain = "vpc"
   tags   = { Name = "${var.name}-nat" }
 }
 
 resource "aws_nat_gateway" "this" {
-  allocation_id = aws_eip.nat.id
+  count         = var.enable_nat ? 1 : 0
+  allocation_id = aws_eip.nat[0].id
   subnet_id     = aws_subnet.public[0].id
   tags          = { Name = "${var.name}-nat" }
   depends_on    = [aws_internet_gateway.this]
@@ -70,9 +79,13 @@ resource "aws_route_table" "public" {
 
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.this.id
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.this.id
+  # Without a NAT the private subnets have only the local route: nothing in them can reach the internet.
+  dynamic "route" {
+    for_each = var.enable_nat ? [1] : []
+    content {
+      cidr_block     = "0.0.0.0/0"
+      nat_gateway_id = aws_nat_gateway.this[0].id
+    }
   }
   tags = { Name = "${var.name}-private" }
 }
@@ -152,7 +165,7 @@ resource "aws_security_group" "app" {
 
 resource "aws_vpc_security_group_egress_rule" "app_https" {
   security_group_id = aws_security_group.app.id
-  description       = "HTTPS to OpenAI, Bedrock, Secrets Manager, ECR and CloudWatch (via NAT)"
+  description       = "HTTPS to OpenAI, Bedrock, Secrets Manager, ECR and CloudWatch (via NAT, or the task public address when enable_nat is false)"
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443

@@ -145,6 +145,10 @@ reconcile:
     # Set to a real IdP issuer to switch to JWKS + issuer + audience validation, e.g. Keycloak:
     #   OIDC_ISSUER_URI=http://localhost:8190/realms/platform   (platform compose Keycloak; behind the ALB: https://auth.attestlab.pro/realms/platform)
     issuer-uri: ${OIDC_ISSUER_URI:}
+    # Optional. Blank: keys are discovered from issuer-uri (needs the task to reach the public issuer URL).
+    # Set (e.g. http://keycloak.platform.internal:8080/realms/platform/protocol/openid-connect/certs): keys come from
+    # this URL, no discovery; "iss" is still checked as a string against issuer-uri.
+    jwk-set-uri: ${OIDC_JWK_SET_URI:}
     audience: ${OIDC_AUDIENCE:reconcile-api}
   ingestion:
     chunk-size-tokens: 400          # ~300 words: big enough for a statement line + context, small enough to cite precisely
@@ -215,7 +219,7 @@ reconcile:
     capacity: ${MCP_RATE_CAPACITY:30}             # per tenant burst of tool calls
     refill-per-minute: ${MCP_RATE_PER_MINUTE:30}
     max-result-chars: 4000
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:}   # comma-separated exact browser Origins allowed on /mcp (no '*'); empty = refuse any request with an Origin
+    allowed-origins: ${MCP_ALLOWED_ORIGINS:}   # comma-separated exact browser Origins allowed on /mcp (no '*'); empty = refuse any request with an Origin
   idempotency:                      # D1.1.4: optional Idempotency-Key header on POSTs that create things
     enabled: ${IDEMPOTENCY_ENABLED:true}
     ttl: 24h                        # key remembered for 24h; purged afterwards

@@ -15,7 +15,7 @@ import java.util.List;
  * @param refillPerMinute tool calls per minute per tenant; default 30
  * @param maxResultChars  characters returned by one tool call; default 4000
  * @param allowedOrigins  browser origins allowed to call /mcp; empty (default) refuses any request that carries an
- *                        Origin header. Comma-separated in {@code CORS_ALLOWED_ORIGINS}; exact origins only, no
+ *                        Origin header. Comma-separated in {@code MCP_ALLOWED_ORIGINS}; exact origins only, no
  *                        wildcard. Mitigates CVE-2026-35568 (no Origin check in mcp-core 0.18.3)
  */
 @ConfigurationProperties("reconcile.mcp")

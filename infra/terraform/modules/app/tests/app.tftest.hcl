@@ -3,34 +3,34 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:iam::123456789012:role/mock" }
   }
   mock_resource "aws_cloudwatch_log_group" {
-    defaults = { arn = "arn:aws:logs:ap-south-1:123456789012:log-group:/mock" }
+    defaults = { arn = "arn:aws:logs:ap-southeast-2:123456789012:log-group:/mock" }
   }
   mock_resource "aws_kms_key" {
-    defaults = { arn = "arn:aws:kms:ap-south-1:123456789012:key/00000000-0000-0000-0000-000000000000" }
+    defaults = { arn = "arn:aws:kms:ap-southeast-2:123456789012:key/00000000-0000-0000-0000-000000000000" }
   }
   mock_resource "aws_ecr_repository" {
-    defaults = { arn = "arn:aws:ecr:ap-south-1:123456789012:repository/mock", repository_url = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/mock" }
+    defaults = { arn = "arn:aws:ecr:ap-southeast-2:123456789012:repository/mock", repository_url = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/mock" }
   }
   mock_resource "aws_ecs_service" {
-    defaults = { id = "arn:aws:ecs:ap-south-1:123456789012:service/mock/mock" }
+    defaults = { id = "arn:aws:ecs:ap-southeast-2:123456789012:service/mock/mock" }
   }
   mock_resource "aws_lb" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:ap-south-1:123456789012:loadbalancer/app/mock/0123456789abcdef", dns_name = "mock-1234.ap-south-1.elb.amazonaws.com" }
+    defaults = { arn = "arn:aws:elasticloadbalancing:ap-southeast-2:123456789012:loadbalancer/app/mock/0123456789abcdef", dns_name = "mock-1234.ap-southeast-2.elb.amazonaws.com" }
   }
   mock_resource "aws_lb_target_group" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:ap-south-1:123456789012:targetgroup/mock/0123456789abcdef" }
+    defaults = { arn = "arn:aws:elasticloadbalancing:ap-southeast-2:123456789012:targetgroup/mock/0123456789abcdef" }
   }
   mock_resource "aws_s3_bucket" {
     defaults = { arn = "arn:aws:s3:::mock-bucket" }
   }
   mock_resource "aws_secretsmanager_secret" {
-    defaults = { arn = "arn:aws:secretsmanager:ap-south-1:123456789012:secret:mock-AbCdEf" }
+    defaults = { arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:mock-AbCdEf" }
   }
   mock_resource "aws_iam_openid_connect_provider" {
     defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
   }
   mock_data "aws_region" {
-    defaults = { name = "ap-south-1" }
+    defaults = { name = "ap-southeast-2" }
   }
 }
 
@@ -41,11 +41,11 @@ variables {
   private_subnet_ids    = ["subnet-prv1", "subnet-prv2"]
   app_security_group_id = "sg-0123456789abcdef0"
   allowed_cidrs         = ["203.0.113.7/32"]
-  db_secret_arn         = "arn:aws:secretsmanager:ap-south-1:123456789012:secret:t/db-AbCdEf"
-  anchor_secret_arn     = "arn:aws:secretsmanager:ap-south-1:123456789012:secret:t/anchor-AbCdEf"
-  openai_secret_arn     = "arn:aws:secretsmanager:ap-south-1:123456789012:secret:t/openai-AbCdEf"
+  db_secret_arn         = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:t/db-AbCdEf"
+  anchor_secret_arn     = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:t/anchor-AbCdEf"
+  openai_secret_arn     = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:t/openai-AbCdEf"
   anchor_bucket_arn     = "arn:aws:s3:::t-anchors"
-  anchor_kms_key_arn    = "arn:aws:kms:ap-south-1:123456789012:key/00000000-0000-0000-0000-000000000000"
+  anchor_kms_key_arn    = "arn:aws:kms:ap-southeast-2:123456789012:key/00000000-0000-0000-0000-000000000000"
   environment           = { SPRING_PROFILES_ACTIVE = "mock-llm", AUDIT_ANCHOR_ENABLED = "true" }
 }
 
@@ -87,7 +87,7 @@ run "load_balancer_ingress_is_exactly_the_allow_list" {
 run "certificate_switches_to_https" {
   command = apply
   variables {
-    certificate_arn = "arn:aws:acm:ap-south-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+    certificate_arn = "arn:aws:acm:ap-southeast-2:123456789012:certificate/00000000-0000-0000-0000-000000000000"
   }
 
   assert {
@@ -131,9 +131,60 @@ run "bedrock_access_is_scoped_to_the_named_model" {
   }
 
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.task.policy).Statement : s.Resource if s.Sid == "InvokeApprovedBedrockModels"]) == ["arn:aws:bedrock:ap-south-1::foundation-model/amazon.nova-lite-v1:0"]
+    condition     = one([for s in jsondecode(aws_iam_role_policy.task.policy).Statement : s.Resource if s.Sid == "InvokeApprovedBedrockModels"]) == ["arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.nova-lite-v1:0"]
     error_message = "Bedrock invoke must be limited to the one approved model ARN."
   }
+}
+
+run "apac_inference_profile_gets_the_profile_arn_and_the_base_model_in_listed_regions" {
+  command = apply
+  variables {
+    bedrock_model_ids          = ["apac.amazon.nova-lite-v1:0"]
+    bedrock_foundation_regions = ["ap-southeast-2", "ap-southeast-1"]
+  }
+
+  assert {
+    condition = toset(one([for s in jsondecode(aws_iam_role_policy.task.policy).Statement : s.Resource if s.Sid == "InvokeApprovedBedrockModels"])) == toset([
+      "arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.nova-lite-v1:0",
+      "arn:aws:bedrock:ap-southeast-1::foundation-model/amazon.nova-lite-v1:0",
+      "arn:aws:bedrock:ap-southeast-2:${data.aws_caller_identity.current.account_id}:inference-profile/apac.amazon.nova-lite-v1:0",
+    ])
+    error_message = "A profile id needs the profile ARN plus the base model ARN in each listed region, and nothing else."
+  }
+}
+
+run "tasks_run_on_arm64_with_a_long_idle_timeout_for_the_event_stream" {
+  command = apply
+
+  assert {
+    condition     = one(aws_ecs_task_definition.app.runtime_platform).cpu_architecture == "ARM64"
+    error_message = "Fargate tasks default to ARM64."
+  }
+
+  assert {
+    condition     = aws_lb.this.idle_timeout == 300
+    error_message = "The load balancer idle timeout must be 300 seconds so the investigation stream stays open."
+  }
+}
+
+run "without_a_nat_tasks_can_be_given_a_public_address" {
+  command = apply
+  variables {
+    assign_public_ip = true
+  }
+
+  assert {
+    condition     = one(aws_ecs_service.app.network_configuration).assign_public_ip == true
+    error_message = "assign_public_ip must reach the service when set."
+  }
+}
+
+run "unknown_cpu_architecture_is_rejected" {
+  command = plan
+  variables {
+    cpu_architecture = "RISCV"
+  }
+  expect_failures = [var.cpu_architecture]
 }
 
 run "secrets_are_injected_never_plain_environment_values" {

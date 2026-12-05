@@ -3,10 +3,12 @@
 allowed_cidrs = ["203.0.113.7/32"]      # your public IP; find it at https://checkip.amazonaws.com
 budget_emails = ["you@example.com"]
 
-# region             = "ap-south-1"
+# region             = "ap-southeast-2"           # Free Plan accounts are limited to Sydney
 # chat_profile       = "bedrock"                  # or "openai"; default mock-llm makes no model calls
-# bedrock_model_id   = "amazon.nova-lite-v1:0"
-# bedrock_region     = "us-east-1"
+# bedrock_model_id   = "apac.amazon.nova-lite-v1:0"
+# bedrock_region     = "ap-southeast-2"
+# enable_nat         = false                       # true only on a paid account (NAT gateway, fixed hourly cost)
+# cpu_architecture   = "ARM64"                     # build the image for the same architecture
 # monthly_budget_usd = 25
 
 # Deploy from GitHub Actions without stored keys:

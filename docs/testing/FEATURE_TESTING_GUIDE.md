@@ -19,7 +19,7 @@ Secrets are always environment variables, listed here by name only.
 
 | ID | Feature | Register | Run type |
 |---|---|---|---|
-| [F1](#f1-knowledge-pre-step-q11-to-q15) | Knowledge pre-step (Q1.1 to Q1.5) | E-25 | default build |
+| [F1](#f1-knowledge-pre-step-q11-to-q15) | Knowledge pre-step (Q1.1 to Q1.5), incl. 429 retry | E-25, E-66, E-70 | default build |
 | [F2](#f2-real-eka-tenant-isolation-q16) | Real EKA tenant isolation (Q1.6) | E-26 | opt-in, free |
 | [F3](#f3-concurrent-eka-lookups-q17) | Concurrent EKA lookups (Q1.7) | E-26 | opt-in, free |
 | [F4](#f4-gateway-unknown-outcome-q23) | Gateway unknown outcome (Q2.3) | E-18 | default build |
@@ -80,7 +80,7 @@ Admin document endpoints are not built, by decision.
 
 | Class | Asserts |
 |---|---|
-| `EkaKnowledgeClientTest` (15) | Stub validated against EKA `openapi.json`; every error row; IBAN masked on the wire; suspect hit dropped, content not logged; 401/403 is `UNAVAILABLE AUTH` |
+| `EkaKnowledgeClientTest` (14) | Stub validated against EKA `openapi.json`; every error row; IBAN masked on the wire; suspect hit dropped, content not logged; 401/403 is `UNAVAILABLE AUTH` |
 | `TenantServiceTokensTest` (12) | Token cache and refresh; `tenant_id` must equal the job tenant; typed failures; secrets only from the environment |
 | `KnowledgeResultTest` (4) | The four outcomes and their reason codes |
 | `KnowledgeNeverCitedTest` (4) | A `kb:` ref is never accepted by the citation verifier |
@@ -88,6 +88,8 @@ Admin document endpoints are not built, by decision.
 | `KnowledgeArchitectureTest` (3) | Only `/api/v1/search` exists in main code; agent modes do not use knowledge |
 | `KnowledgeOutcomeIT` (7) | One job per outcome on real Postgres; refs stored apart from evidence; tenant without a client sends nothing; each tenant sees only its own procedures; no break identifiers or amounts go to EKA |
 | `KnowledgeFailClosedIT` (2) | `UNAVAILABLE` fails the job retryably with no proposal; `EMPTY` still continues |
+| `EkaKnowledgeClientRetryTest` (12) | 429 retry rules, see "HTTP 429 retry" below; no real waiting (sleeper and random source are replaced) |
+| `KnowledgeOutcomeIT`, `KnowledgeFailClosedIT` (3 added) | 429 then OK; 429 three times, fail-open; 429 three times, fail-closed (see below) |
 
 **How to run.** `mvn clean verify`. Free. Flags: `KNOWLEDGE_ENABLED`, `KNOWLEDGE_FAIL_CLOSED`.
 
@@ -98,6 +100,49 @@ hit that looks like an injection is dropped and only the rule name is logged.
 
 **Honest limits.** Proven against a stub built from EKA's OpenAPI document, not the real EKA (that is F2). No claim
 about answer quality (that is F11 and F12).
+
+**HTTP 429 retry (added after INT-4, commit `644509b`, branch `feat/eka-429-retry`).** EKA's edge limits each caller
+(burst 20, 5 per second), so a burst of lookups gets 429 with `Retry-After`. Before this change a 429 was recorded as
+`UNAVAILABLE / RATE_LIMITED` at once. Now the client retries a 429 and nothing else:
+
+- Wait `Retry-After` seconds (500 ms if the header is missing or not a number of seconds) plus random jitter of 0 to 250 ms.
+  Each wait is capped at 2 s whatever the header says.
+- At most 2 retries per lookup. A wait that does not fit in what is left of the 5 s request timeout is skipped, so a lookup
+  never runs longer than the existing timeout.
+- Not retried: other 4xx (404 tested), 5xx (500 tested), timeouts. The circuit breaker sees one result per lookup.
+- `RATE_LIMITED` is stored only after the retries are used up. Fail-open still continues; with `KNOWLEDGE_FAIL_CLOSED=true`
+  the job fails retryably as `KNOWLEDGE_UNAVAILABLE` with no model call.
+- Settings: `reconcile.knowledge.rate-limit-retries` (`KNOWLEDGE_RATE_LIMIT_RETRIES`, default 2, 0 = off),
+  `rate-limit-max-wait` (`KNOWLEDGE_RATE_LIMIT_MAX_WAIT`, 2s), `rate-limit-jitter` (`KNOWLEDGE_RATE_LIMIT_JITTER`, 250ms).
+  Metric `reconcile.knowledge.rate_limit_retry{event=retry|exhausted}`.
+
+How to test (free, no stack needed; the IT tests use the stub EKA `FakeEkaServer` and Testcontainers Postgres):
+
+- Unit: `mvn -Dtest=EkaKnowledgeClientRetryTest test`. It covers 429 then 200 (one retry, waited `Retry-After`, one outcome
+  `OK`), 429 forever (3 calls, `RATE_LIMITED` once), the 2 s cap and jitter bounds, a missing or HTTP-date `Retry-After`
+  (500 ms plus jitter), a wait that does not fit the timeout, retries set to 0, no retry on 404, 500 or timeout, and one breaker
+  failure per lookup.
+- Integration: `mvn verify -Dit.test=KnowledgeOutcomeIT,KnowledgeFailClosedIT`. A 429 then OK gives a job with knowledge
+  `OK` and 2 EKA calls; 3 x 429 fail-open gives `SUCCEEDED` with `UNAVAILABLE / RATE_LIMITED` and 3 EKA calls; 3 x 429
+  fail-closed gives `FAILED / KNOWLEDGE_UNAVAILABLE` and no `llm_call`.
+- Whole build: `mvn clean verify`.
+
+Recorded results (proof `docs/proof/int-4-concurrency-2026-11-19.md` sections 9 and 10, register rows E-66, E-67, E-70):
+
+- Local, from a temp copy of the repository: unit `EkaKnowledgeClientRetryTest` 12, `EkaKnowledgeClientTest` 14,
+  `KnowledgeArchitectureTest` 3, `KnowledgeResultTest` 4, all pass; IT `Knowledge*IT`, `BreakSpecificKnowledgeQueryIT`,
+  `GenericKnowledgeQuerySwitchIT`: 17 tests, 0 failures.
+- CI: the pull-request `ci` run 44897861126 on `644509b` finished `success` (E-70). The per-class counts inside that run
+  were not read.
+- Stub-model re-measure, N = 25 parallel, wide pool (one run each, one laptop): fail-open knowledge `OK` x 25 in both quiet
+  runs (E-63 had 23 `OK` and 2 `RATE_LIMITED`), 3 to 4 EKA 429s recovered after about 1 to 1.25 s, latency unchanged within
+  noise; fail-closed 25/25 on the first pass (E-63: 3 of 25 failed first). At N = 100 with a wide pool the retry (112
+  retries, 42 exhausted) could not cover the deficit: only 20 lookups were `OK`, the rest ended `UNAVAILABLE` and fail-open
+  continued.
+
+**Limits of the retry.** It helps when the EKA limit is exceeded only slightly (N about 25). It is not a capacity mechanism:
+EKA admits 20 at once and refills 5 per second. Only the stub EKA was used in the tests; the live-stack runs were local and
+not in CI. One run per scenario, and the F2/F3 real-EKA tests were not re-run for this change.
 
 **Interview questions.**
 
@@ -885,8 +930,8 @@ added because overload paths are where payloads end up in error logs.
 - Fail-open (default) keeps investigations flowing but 8 percent (C) and 12 percent (D) ran without procedure context under
   the burst; this is visible per job and in the `reconcile.knowledge.outcome` metric and never changes the route.
   Fail-closed gives complete context or a retryable failure, at the cost of re-runs.
-- reconcile-ai did not retry a rate-limited EKA lookup in these runs (knowledge is advisory). Alternative: retry on
-  `Retry-After`. See Pending: that change is in progress.
+- reconcile-ai did not retry a rate-limited EKA lookup in these first runs (knowledge is advisory). Alternative: retry on
+  `Retry-After`. Done afterwards: see F1, "HTTP 429 retry".
 - The default pool (2 to 4 threads) keeps reconcile-ai below the EKA limit by itself (no EKA or gateway 429 in A and B);
   widening the pool needs the EKA edge limit (or a shared Redis limiter, ADR-025 in EKA) raised too.
 - Alternative: load-test with a real provider. Rejected for this run: cost, and provider latency would hide the limiter
@@ -905,6 +950,10 @@ that honours `Retry-After`, N = 50 and N = 100, two tenants loading the same EKA
 latency. The working tree on 2026-11-19 contains uncommitted code and an unrecorded test for a rate-limit retry in the EKA
 knowledge client (`EkaKnowledgeClient`, `EkaKnowledgeClientRetryTest`, `rate-limit-retries` settings); its results are
 to be confirmed and are not claimed here. Ledger and database leak scanning and an untruncated EKA edge log are also open.
+
+*Update 2026-12-04.* The pending items above were run the same week and recorded in sections 8 to 14 of the proof document
+(E-66 to E-69): the 429 retry (committed as `644509b`, `ci` run 44897861126 succeeded, E-70; described under F1), N = 50 and
+100, two tenants, two replicas, a leak scan of full logs and database tables, and 11 real gpt-4o-mini calls.
 
 ## F34 View-only license, AI use policy and source headers
 

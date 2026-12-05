@@ -4,10 +4,10 @@ This builds the app on AWS for a short demo, so you can show it running and then
 exists, about 0.20 USD per hour.** Nothing here runs on its own: CI only checks the code, and the deploy workflow is manual.
 
 ```
-Internet ──(only your IP)──► ALB ──► ECS Fargate x2 (private subnets) ──► RDS Postgres 16 + pgvector (private)
+Internet ──(only your IP)──► ALB ──► ECS Fargate x1 ARM64 (public subnets, inbound from ALB only) ──► RDS Postgres 17 + pgvector (private)
                                           │                         └──► S3 Object Lock bucket (audit anchors, KMS)
                                           ├──► Secrets Manager (DB passwords, anchor signing key, OpenAI key)
-                                          └──► NAT ──► OpenAI (embeddings, optional chat)   /   Bedrock (optional chat)
+                                          └──► internet ──► OpenAI (embeddings, optional chat)   /   Bedrock (optional chat)
 ```
 
 ## What is tested without an AWS account (free, runs in CI)
@@ -32,11 +32,11 @@ on Fargate. That is what the real apply is for.
 
 | Piece | Approx. per hour |
 |---|---|
-| NAT gateway (the app calls OpenAI for embeddings) | 0.045 + data |
+| NAT gateway | none: the Free Plan blocks it; tasks use public subnets (`enable_nat` is opt-in on a paid account) |
 | Application Load Balancer | 0.023 |
 | RDS db.t4g.micro, single zone | 0.018 |
-| Fargate, 2 tasks of 1 vCPU / 2 GB | 0.11 |
-| **Total** | **about 0.20, so roughly 5 per day and 140 per month if left running** |
+| Fargate ARM64, 1 task of 1 vCPU / 2 GB | 0.04 |
+| **Total** | **about 0.08, so roughly 2 per day and 60 per month if left running** |
 
 A few hours of deploy-record-destroy is about 1 to 3 USD plus model calls. A monthly budget with e-mail alerts at 50% and
 80% actual and 100% forecast is created for you (default 25 USD). The budget only warns; **destroying the stack is the real
@@ -51,7 +51,7 @@ control.**
 4. The state bucket (Terraform cannot create the bucket that stores its own state). Pick a unique name:
 
    ```powershell
-   $b = "reconcile-tfstate-<your-account-id>"; $r = "ap-south-1"
+   $b = "reconcile-tfstate-<your-account-id>"; $r = "ap-southeast-2"
    aws s3api create-bucket --bucket $b --region $r --create-bucket-configuration LocationConstraint=$r
    aws s3api put-bucket-versioning --bucket $b --versioning-configuration Status=Enabled
    aws s3api put-bucket-encryption --bucket $b --server-side-encryption-configuration '{\"Rules\":[{\"ApplyServerSideEncryptionByDefault\":{\"SSEAlgorithm\":\"aws:kms\"}}]}'
@@ -59,8 +59,9 @@ control.**
    ```
 
    State contains the generated database passwords and the anchor signing key, so keep this bucket private. It costs cents.
-5. If you want Bedrock: in the Bedrock console (region `us-east-1` by default) enable access to the model
-   (`amazon.nova-lite-v1:0` by default).
+5. If you want Bedrock: in the Bedrock console (region `ap-southeast-2` by default) enable access to the model
+   (`apac.amazon.nova-lite-v1:0` by default, a cross-region inference profile; the task role allows the profile ARN plus the
+   `amazon.nova-*` foundation-model ARNs in the six APAC regions it can route to).
 
 ## Deploy
 
@@ -107,7 +108,7 @@ Save evidence into `docs/proof/aws-deploy-<date>.md`:
 terraform destroy
 ```
 
-Then check the console for leftovers: the NAT gateway, load balancer and RDS instance are the expensive ones. The demo
+Then check the console for leftovers: the load balancer and RDS instance are the expensive ones. The demo
 uses Object Lock in GOVERNANCE mode with 1-day retention so destroy can empty the bucket; a COMPLIANCE-mode bucket cannot be
 emptied until retention ends, by design. The state bucket stays (it costs cents); delete it by hand if you are done for good.
 
@@ -128,8 +129,8 @@ run the golden-path script from your machine.
 
 ## Design choices and honest limits
 
-- **Region `ap-south-1`** (Mumbai) for the stack, **`us-east-1`** for Bedrock (widest model choice). Both are variables.
-- **One NAT gateway**, not one per zone: the cheaper, less resilient choice. Losing that zone loses outbound traffic.
+- **Region `ap-southeast-2`** (Sydney, the only region the Free Plan account allows) for the stack and for Bedrock. Both are variables.
+- **No NAT gateway** (the Free Plan blocks it): tasks run in public subnets with a public address, inbound only from the load balancer security group. An S3 gateway endpoint is free. One task only, because SSE fan-out is in memory (no Redis); the load balancer idle timeout is 300 s for the event stream.
 - **No Redis, Kafka or Keycloak.** Live progress streams are held per task, so with two tasks a client connected to one task can miss
   events from a job running on the other (the job result itself is always in Postgres and can be fetched). ElastiCache (shared stream fan-out and cache) and MSK are the scale-out steps.
 - **JWT validation:** set `oidc_issuer_uri` (for example a Cognito user pool) to validate real tokens. Without it the app uses

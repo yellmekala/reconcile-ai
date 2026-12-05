@@ -1,7 +1,7 @@
 variable "region" {
   description = "Region name LocalStack should pretend to be."
   type        = string
-  default     = "ap-south-1"
+  default     = "ap-southeast-2"
 }
 
 variable "name_prefix" {

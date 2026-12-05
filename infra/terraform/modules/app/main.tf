@@ -1,16 +1,27 @@
 # The app on ECS Fargate behind an Application Load Balancer.
 #
-# Two tasks in private subnets, spread over two zones. The load balancer accepts traffic only from var.allowed_cidrs
+# Tasks in the subnets the caller passes (private behind a NAT, or public with a public address when there is no NAT; see the
+# network module), spread over two zones. The load balancer accepts traffic only from var.allowed_cidrs
 # (your address, not the internet). Secrets are injected by ECS from Secrets Manager. The task role can write anchors to
 # one bucket and invoke named Bedrock models, and nothing else. There are no AWS access keys anywhere.
 
 data "aws_region" "current" {}
+data "aws_caller_identity" "current" {}
 
 locals {
-  image          = "${aws_ecr_repository.this.repository_url}:${var.image_tag}"
-  has_cert       = var.certificate_arn != ""
-  listener_port  = local.has_cert ? 443 : 80
-  bedrock_models = [for m in var.bedrock_model_ids : "arn:aws:bedrock:${data.aws_region.current.name}::foundation-model/${m}"]
+  image         = "${aws_ecr_repository.this.repository_url}:${var.image_tag}"
+  has_cert      = var.certificate_arn != ""
+  listener_port = local.has_cert ? 443 : 80
+  # A cross-region inference profile id starts with a geography prefix (for example apac.amazon.nova-lite-v1:0). Calling it
+  # needs the profile ARN in this account and region, plus the underlying foundation-model ARN in every region the profile
+  # may route to (var.bedrock_foundation_regions). A plain model id needs only the foundation-model ARN in this region.
+  bedrock_profile_ids = [for m in var.bedrock_model_ids : m if can(regex("^(apac|us|eu|global)[.]", m))]
+  bedrock_base_ids    = distinct([for m in var.bedrock_model_ids : can(regex("^(apac|us|eu|global)[.]", m)) ? replace(m, "/^[a-z]+[.]/", "") : m])
+  bedrock_regions     = length(var.bedrock_foundation_regions) == 0 ? [data.aws_region.current.name] : var.bedrock_foundation_regions
+  bedrock_models = concat(
+    flatten([for r in local.bedrock_regions : [for b in local.bedrock_base_ids : "arn:aws:bedrock:${r}::foundation-model/${b}"]]),
+    [for p in local.bedrock_profile_ids : "arn:aws:bedrock:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:inference-profile/${p}"]
+  )
   ecs_assume = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -169,6 +180,7 @@ resource "aws_lb" "this" {
   internal                   = false
   subnets                    = var.public_subnet_ids
   security_groups            = [aws_security_group.alb.id]
+  idle_timeout               = var.idle_timeout_seconds # the investigation stream (SSE) is idle between events
   drop_invalid_header_fields = true
   enable_deletion_protection = false # demo: destroy must work
 }
@@ -237,6 +249,11 @@ resource "aws_ecs_task_definition" "app" {
   execution_role_arn       = aws_iam_role.execution.arn
   task_role_arn            = aws_iam_role.task.arn
 
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = var.cpu_architecture # the image must be built for the same architecture
+  }
+
   volume {
     name = "tmp"
   }
@@ -285,9 +302,9 @@ resource "aws_ecs_service" "app" {
   }
 
   network_configuration {
-    subnets          = var.private_subnet_ids
+    subnets          = var.private_subnet_ids # the caller passes the public subnets when assign_public_ip is true
     security_groups  = [var.app_security_group_id]
-    assign_public_ip = false
+    assign_public_ip = var.assign_public_ip
   }
 
   load_balancer {

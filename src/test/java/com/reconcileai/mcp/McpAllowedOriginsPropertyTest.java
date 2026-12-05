@@ -9,7 +9,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** CORS_ALLOWED_ORIGINS feeds reconcile.mcp.allowed-origins as a comma-separated list of exact origins. */
+/** MCP_ALLOWED_ORIGINS feeds reconcile.mcp.allowed-origins as a comma-separated list of exact origins. */
 class McpAllowedOriginsPropertyTest {
 
     @EnableConfigurationProperties(McpProperties.class)
